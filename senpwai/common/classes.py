@@ -350,6 +350,7 @@ class AnimeDetails:
         self.sanitised_title = strip_title(anime.title)
         self.shortened_title = self.get_shortened_title()
         self.default_download_path = SETTINGS.download_folder_paths[0]
+        self.incomplete_episodes: set[int] = set()
         self.set_anime_folder_path(self.get_anime_folder_path())
         self.dub_available, self.dub_page_link = self.get_dub_availablilty_status()
         self.fillers_thread: Thread | None = None
@@ -400,10 +401,9 @@ class AnimeDetails:
                 and ep in self.filler_episodes
             )
 
+        missing_or_incomplete = self.missing_episodes_in_range(start_episode, end_episode)
         self.lacked_episodes = [
-            episode
-            for episode in range(start_episode, end_episode + 1)
-            if (episode not in self.haved_episodes and not is_filler(episode))
+            episode for episode in missing_or_incomplete if not is_filler(episode)
         ]
 
     def get_lacked_links(self, links: list[str]) -> list[str]:
@@ -550,8 +550,6 @@ class AnimeDetails:
     ) -> tuple[int, int, int] | tuple[None, None, None]:
         if self.potentially_haved_episodes:
             for episode in self.potentially_haved_episodes:
-                if "[Downloading]" in episode.name:
-                    continue
                 parsed = anitopy.parse(episode.name)
                 if not parsed:
                     continue
@@ -559,14 +557,36 @@ class AnimeDetails:
                     episode_number = int(parsed["episode_number"])
                 except (KeyError, ValueError):
                     continue
-                if episode_number > 0:
-                    self.haved_episodes.append(episode_number)
+                if episode_number <= 0:
+                    continue
+                if "[Downloading]" in episode.name:
+                    self.incomplete_episodes.add(episode_number)
+                    continue
+                self.haved_episodes.append(episode_number)
             self.haved_episodes.sort()
         return (
             (self.haved_episodes[0], self.haved_episodes[-1], len(self.haved_episodes))
             if self.haved_episodes
             else (None, None, None)
         )
+
+    def missing_episodes_in_range(self, start_episode: int, end_episode: int) -> list[int]:
+        """
+        Return sorted episodes that are missing or incomplete within the provided range.
+        """
+        return [
+            episode
+            for episode in range(start_episode, end_episode + 1)
+            if episode not in self.haved_episodes and episode not in self.incomplete_episodes
+        ]
+
+    def first_missing_episode(self, start_episode: int = 1, end_episode: int | None = None) -> int | None:
+        """
+        Return the first missing or incomplete episode within the provided range, if any.
+        """
+        effective_end = end_episode if end_episode is not None else self.episode_count
+        missing = self.missing_episodes_in_range(start_episode, effective_end)
+        return missing[0] if missing else None
 
     def get_dub_availablilty_status(self) -> tuple[bool, str]:
         if self.site == PAHE:

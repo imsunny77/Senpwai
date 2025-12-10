@@ -34,7 +34,10 @@ def check_tracked_anime(
                 site = PAHE
         anime = result
         anime_details = AnimeDetails(anime, site)
-        start_eps = anime_details.haved_end if anime_details.haved_end else 1
+        first_missing = anime_details.first_missing_episode(
+            1, anime_details.episode_count
+        )
+        start_eps = first_missing if first_missing is not None else 1
         anime_details.set_lacked_episodes(start_eps, anime_details.episode_count)
         if (
             not anime_details.lacked_episodes

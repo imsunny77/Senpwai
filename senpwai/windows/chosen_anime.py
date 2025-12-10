@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from PyQt6.QtCore import QSize, Qt, QThread, QTimer, pyqtSignal
@@ -249,9 +250,14 @@ class ChosenAnimeWindow(AbstractTemporaryWindow):
                 self, self.main_window.download_window, self.anime_details
             )
             set_minimum_size_policy(self.download_button)
+            self.rescan_button = RescanButton(
+                self, self.main_window.download_window, self.anime_details
+            )
+            set_minimum_size_policy(self.rescan_button)
             second_row_of_buttons_layout.addWidget(self.start_episode_input)
             second_row_of_buttons_layout.addWidget(self.end_episode_input)
             second_row_of_buttons_layout.addWidget(self.download_button)
+            second_row_of_buttons_layout.addWidget(self.rescan_button)
             QTimer.singleShot(0, self.download_button.setFocus)
         including_error_label_widget = QWidget()
         including_error_label_layout = QVBoxLayout()
@@ -353,6 +359,84 @@ class ChosenAnimeWindow(AbstractTemporaryWindow):
         set_minimum_size_policy(self.error_label)
         self.error_label.show()
 
+    def validate_episode_range(
+        self,
+        default_start: int | None = None,
+        default_to_full_range: bool = False,
+    ) -> tuple[int, int] | None:
+        """
+        Validates and returns episode range (start, end) or None if invalid.
+        
+        Args:
+            default_start: Default start episode if not provided (for download button)
+            default_to_full_range: If True, default to full range (for rescan button)
+        """
+        episode_count = self.anime_details.episode_count
+        start_episode_text = self.start_episode_input.text()
+        end_episode_text = self.end_episode_input.text()
+
+        if episode_count == 0:
+            self.error("This anime has no episodes yet on this site.")
+            return None
+
+        # Handle default values
+        if not start_episode_text:
+            if default_to_full_range:
+                start_episode = 1
+                self.start_episode_input.setText("1")
+            elif default_start is not None:
+                start_episode = default_start
+                self.start_episode_input.setText(str(default_start))
+            else:
+                start_episode = 1
+                self.start_episode_input.setText("1")
+        else:
+            start_episode = start_episode_text
+
+        if not end_episode_text:
+            end_episode = episode_count
+            self.end_episode_input.setText("")
+        else:
+            end_episode = end_episode_text
+
+        # Validate zero
+        if "0" == start_episode or "0" == end_episode:
+            self.error("What am I supposed to do with a zero?")
+            return None
+
+        try:
+            start_episode = int(start_episode)
+            end_episode = int(end_episode)
+        except ValueError:
+            self.error("Invalid episode number format.")
+            return None
+
+        # Validate start episode (only for download button with predicted_start_point)
+        if default_start is not None and start_episode > episode_count:
+            predicted_start = default_start
+            self.error(
+                "Start episode cannot be greater than the number of episodes the anime has."
+            )
+            start_episode = predicted_start
+            self.start_episode_input.setText(str(predicted_start))
+
+        # Validate range
+        if end_episode < start_episode:
+            self.error("Stop episode cannot be less than start episode, hontoni baka ga.")
+            end_episode = episode_count
+            self.end_episode_input.setText("")
+            return None
+
+        if end_episode > episode_count:
+            self.error(
+                "Oe oe oe mate, stop episode cannot be greater than the number of episodes this anime has."
+            )
+            end_episode = episode_count
+            self.end_episode_input.setText("")
+            return None
+
+        return (start_episode, end_episode)
+
 
 class TrackButton(DualStateButton):
     def __init__(
@@ -411,73 +495,95 @@ class DownloadButton(StyledButton):
         self.setText("DOWNLOAD")
 
     def handle_download_button_clicked(self):
-        invalid_input = False
-        episode_count = self.anime_details.episode_count
-        start_episode = self.chosen_anime_window.start_episode_input.text()
-        end_episode = self.chosen_anime_window.end_episode_input.text()
         predicted_start_point = self.anime_details.haved_end
         predicted_start_point = (
             predicted_start_point + 1 if predicted_start_point is not None else 1
         )
-        error = self.chosen_anime_window.error
-        if episode_count == 0:
-            error("This anime has no episodes yet on this site.")
-            invalid_input = True
-        if "0" == start_episode or "0" == end_episode:
-            error("What am I supposed to do with a zero?")
-            invalid_input = True
-        if not start_episode:
-            start_episode = 1
-            self.chosen_anime_window.start_episode_input.setText("1")
-        if not end_episode:
-            end_episode = episode_count
-            self.chosen_anime_window.end_episode_input.setText("")
-        start_episode = int(start_episode)
-        end_episode = int(end_episode)
 
-        if (
-            predicted_start_point <= episode_count
-            and start_episode > episode_count
-            and not invalid_input
-        ):
-            error(
-                "Start episode cannot be greater than the number of episodes the anime has."
-            )
-            invalid_input = True
-            start_episode = predicted_start_point
-            self.chosen_anime_window.start_episode_input.setText(
-                str(predicted_start_point)
-            )
-
-        if (end_episode < start_episode) and not invalid_input:
-            error("Stop episode cannot be less than start episode, hontoni baka ga.")
-            invalid_input = True
-            end_episode = episode_count
-            self.chosen_anime_window.end_episode_input.setText("")
-
-        elif (end_episode > episode_count) and not invalid_input:
-            error(
-                "Oe oe oe mate, stop episode cannot be greater than the number of episodes this anime has."
-            )
-            end_episode = episode_count
-            self.chosen_anime_window.end_episode_input.setText("")
-            invalid_input = True
-
-        if not invalid_input:
-            self.anime_details.set_lacked_episodes(start_episode, end_episode)
-            if not self.anime_details.lacked_episodes:
-                if self.anime_details.filler_episodes:
-                    error(
-                        "Bakayorou, you already have all the canon episodes within the provided range!!!"
-                    )
-                else:
-                    error(
-                        "Bakayorou, you already have all episodes within the provided range!!!"
-                    )
-                invalid_input = True
-
-        if invalid_input:
+        result = self.chosen_anime_window.validate_episode_range(
+            default_start=predicted_start_point
+        )
+        if result is None:
             return self.chosen_anime_window.episode_count.brighten()
+
+        start_episode, end_episode = result
+
+        self.anime_details.set_lacked_episodes(start_episode, end_episode)
+        if not self.anime_details.lacked_episodes:
+            if self.anime_details.filler_episodes:
+                self.chosen_anime_window.error(
+                    "Bakayorou, you already have all the canon episodes within the provided range!!!"
+                )
+            else:
+                self.chosen_anime_window.error(
+                    "Bakayorou, you already have all episodes within the provided range!!!"
+                )
+            return self.chosen_anime_window.episode_count.brighten()
+
+        self.main_window.stacked_windows.setCurrentWidget(
+            self.main_window.download_window
+        )
+        self.download_window.initiate_download_pipeline(self.anime_details)
+        self.main_window.stacked_windows.removeWidget(self.chosen_anime_window)
+        self.chosen_anime_window.deleteLater()
+
+
+class RescanButton(StyledButton):
+    def __init__(
+        self,
+        chosen_anime_window: ChosenAnimeWindow,
+        download_window: DownloadWindow,
+        anime_details: AnimeDetails,
+    ):
+        super().__init__(
+            chosen_anime_window,
+            21,
+            "white",
+            "blue",
+            GOGO_NORMAL_COLOR,
+            GOGO_HOVER_COLOR,
+        )
+        self.chosen_anime_window = chosen_anime_window
+        self.download_window = download_window
+        self.main_window = chosen_anime_window.main_window
+        self.anime_details = anime_details
+        self.clicked.connect(self.handle_rescan_button_clicked)
+        self.setText("RESCAN MISSING")
+
+    def handle_rescan_button_clicked(self):
+        # Refresh episode detection to get latest state of files
+        self.anime_details.potentially_haved_episodes = list(
+            Path(self.anime_details.anime_folder_path).glob("*")
+        )
+        self.anime_details.haved_episodes = []
+        self.anime_details.incomplete_episodes = set()
+        (
+            self.anime_details.haved_start,
+            self.anime_details.haved_end,
+            self.anime_details.haved_count,
+        ) = self.anime_details.get_start_end_and_count_of_haved_episodes()
+
+        result = self.chosen_anime_window.validate_episode_range(
+            default_to_full_range=True
+        )
+        if result is None:
+            return self.chosen_anime_window.episode_count.brighten()
+
+        start_episode, end_episode = result
+
+        # Use the new missing_episodes_in_range method to find missing/incomplete episodes
+        self.anime_details.set_lacked_episodes(start_episode, end_episode)
+        if not self.anime_details.lacked_episodes:
+            if self.anime_details.filler_episodes:
+                self.chosen_anime_window.error(
+                    "Bakayorou, you already have all the canon episodes within the provided range!!!"
+                )
+            else:
+                self.chosen_anime_window.error(
+                    "Bakayorou, you already have all episodes within the provided range!!!"
+                )
+            return self.chosen_anime_window.episode_count.brighten()
+
         self.main_window.stacked_windows.setCurrentWidget(
             self.main_window.download_window
         )

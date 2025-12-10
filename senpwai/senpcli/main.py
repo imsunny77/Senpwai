@@ -262,6 +262,12 @@ def parse_args(args: list[str]) -> tuple[Namespace, ArgumentParser]:
         help="Print direct download links instead of downloading",
         action="store_true",
     )
+    parser.add_argument(
+        "-rm",
+        "--rescan_missing",
+        help="Rescan missing/incomplete episodes within the provided range (or the full range if none is provided)",
+        action="store_true",
+    )
     return parser.parse_args(args), parser
 
 
@@ -805,8 +811,22 @@ def get_anime_details(parsed) -> AnimeDetails | None:
         print_error("Dub not available for this anime")
         return None
 
-    if parsed.start_episode == -1:
-        if (
+    if parsed.rescan_missing:
+        # Explicit rescan: default to full range when not provided
+        if parsed.start_episode == -1:
+            parsed.start_episode = 1
+        if parsed.end_episode == -1:
+            parsed.end_episode = anime_details.metadata.episode_count
+    elif parsed.start_episode == -1:
+        range_end = (
+            parsed.end_episode
+            if parsed.end_episode != -1
+            else anime_details.metadata.episode_count
+        )
+        first_missing = anime_details.first_missing_episode(1, range_end)
+        if first_missing is not None:
+            parsed.start_episode = first_missing
+        elif (
             anime_details.haved_end is not None
             and anime_details.haved_end < anime_details.metadata.episode_count
         ):
